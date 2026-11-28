@@ -1,0 +1,12 @@
+export const hexToDec: (value: string) => number;
+export const toHex: (value: number) => string;
+export const toHexPrefixless: (value: number) => string;
+export const toHexU32: (value: number) => string;
+export const toU32: (value: number) => number;
+export const toI32: (value: number) => number;
+export const toU8: (value: number) => number;
+export const toI8: (value: number) => number;
+export const toU16: (value: number) => number;
+export const toI16: (value: number) => number;
+export const toSigned: (value: number, bits: number) => number;
+export const toUnsigned: (value: number, bits: number) => number;

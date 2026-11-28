@@ -1,0 +1,35 @@
+{
+  "name": "yw-xcl",
+  "version": "1.0.0",
+  "description": "Validate, convert, import, and export Yo-kai Watch XCL collision files",
+  "type": "module",
+  "bin": {
+    "yw-xcl": "dist/cli.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "dev": "node --disable-warning=ExperimentalWarning --experimental-transform-types src/cli.ts",
+    "clean": "node -e \"require('node:fs').rmSync('dist', { recursive: true, force: true })\"",
+    "check": "tsc --noEmit",
+    "test": "node -e \"const fs = require('node:fs'); const path = require('node:path'); const { spawnSync } = require('node:child_process'); const dir = path.resolve('test'); if (!fs.existsSync(dir)) { console.log('Tests unavailable.'); process.exit(0); } const files = fs.readdirSync(dir).filter(f => f.endsWith('.test.ts')).map(f => path.join(dir, f)); if (!files.length) { console.log('No test files found.'); process.exit(0); } const result = spawnSync(process.execPath, ['--disable-warning=ExperimentalWarning', '--experimental-transform-types', '--test', ...files], { stdio: 'inherit' }); process.exit(result.status ?? 1);\"",
+    "build": "npm run clean && tsc -p tsconfig.build.json && node dtsfix.js && node exebuild.js",
+    "prepublishOnly": "npm run check && npm test && npm run build"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.6",
+    "esbuild": "^0.28.2",
+    "postject": "^1.0.0-alpha.6",
+    "typescript": "^7.0.2"
+  }
+}
