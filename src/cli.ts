@@ -160,17 +160,17 @@ Options:
 Examples: 
   yw-xcl convert samples/yw3/t101g00.xcl --game ywb --to v1 --drop-segments # convert a YW3 XCL to YWB format 
   yw-xcl convert samples/ywb/t106g00.xcl --game yw3 --to v2 # convert a YWB XCL to YW3 (you may wish to add segment data since YWB XCL files don't have it, but YW3 XCL files for segmented maps do) 
-  yw-xcl export samples/yw3/t101g00.xcl -o - # export JSON to stdout 
-  yw-xcl export samples/yw3/t101g00.xcl --compact -o level.json # export compact JSON to a file 
+  yw-xcl export samples/yw3/t101g00.xcl -o - # export JSON to stdout
   yw-xcl import wow.json -o wow.xcl # create an XCL file from JSON 
-  yw-xcl info samples/yw3/t101g00.xcl samples/yw3/t101i01.xcl # display info about 2 XCL files at once 
-  yw-xcl info samples/yw3/t101g00.xcl -js # display as JSON with compression ratio information 
-  yw-xcl validate samples/yw3/t101g00.xcl # validate an XCL file 
-  yw-xcl validate samples/yw3/t101g00.xcl --no-accel # skip acceleration validation 
+  yw-xcl info samples/yw3/t101g00.xcl samples/yw3/t101i01.xcl -js # display info about 2 XCL files at once 
+  yw-xcl info samples/yw3/t101g00.xcl -js # display as JSON with compression ratio information
+  yw-xcl validate samples/yw3/t101g00.xcl --no-accel # validate an XCL file but skip acceleration validation 
   yw-xcl validate samples/yw3/t101g00.xcl --strict # treat validation warnings as errors 
-  yw-xcl validate samples/yw3/t101g00.xcl -j -v # validate and output verbose JSON 
-  yw-xcl rebuild samples/ywb/t106g00.xcl --force # rebuild and overwrite the original file 
-  yw-xcl rebuild samples/ywb/t106g00.xcl --compact-zones # remove unused zones, remap rows and surface tags 
+  yw-xcl validate samples/yw3/t101g00.xcl -vj # validate and output verbose JSON 
+  yw-xcl rebuild samples/ywb/t106g00.xcl --force # rebuild and overwrite the original file
+  yw-xcl rebuild samples/ywb/t106g00.xcl --compact-zones # remove unused zones, remap rows and surface tags
+  yw-xcl render samples/yw3/t101g00.xcl --color-by rungroup --grid --double-sided # floor/wall coloring with the grid overlay 
+  yw-xcl render samples/yw3/t101g00.xcl --cell 12,7 # only the triangles in one grid cell 
   yw-xcl decompress samples/yw3/t101g00.xcl -o - # decompress the XCL and write the raw data to stdout (probably don't do this in a terminal!) 
   yw-xcl compress samples/yw3/t101g00.raw --method lz10 # compress a raw XCL using LZ10`;
 
