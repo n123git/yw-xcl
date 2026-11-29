@@ -10,6 +10,7 @@ import {
   type L5CCFile,
 } from './algorithms/compression/l5cc.ts';
 import { UnsupportedDataError, ValidityError } from './error.js';
+import { renderXCL, xclColorModes, type XCLColorMode, type XCLRenderCell } from './render.ts';
 import { surfaceTagLabel, surfaceTagName, type XCLSurfaceTagName } from './surface-tags.ts';
 import {
   XCLIssueSeverity,
@@ -59,6 +60,11 @@ interface Options {
   compactZones: boolean;
   noAccel: boolean;
   allowYwbV2: boolean;
+  colorBy: string;
+  segments: boolean;
+  grid: boolean;
+  doubleSided: boolean;
+  cell?: string;
   game: GameOption;
   output?: string;
   method: string;
@@ -122,6 +128,7 @@ Commands:
   import <file>           Create an XCL file from JSON
   convert <file>          Convert between versions and games
   rebuild <file>          Rebuild the cell grid, run slots, and tri-index list
+  render <file>           Visualise the .xcl as a .glb (by default uses <NAME>.glb if -o is unused)
 
 Options:
   -j, --json              Output JSON (info, validate)
@@ -142,6 +149,11 @@ Options:
       --compact-zones     Drop unused zones, remap rows, and surface tags
       --strict            Treat validation warnings as errors
       --compact           Write compact JSON on export
+      --color-by <mode>   Surface coloring for render: zone (default), attr, or rungroup
+      --segments          Render one node per map segment (needs segment data)
+      --grid              Outline the acceleration grid cells in render output
+      --cell <x,z>        Render only the triangles listed in one grid cell (and outline it)
+      --double-sided      Make render materials double-sided (otherwise back faces are culled)
   -h, --help              Show this help (yay!)
   -V, --ver, --version    Show the version
 
@@ -283,7 +295,7 @@ const describeGame = (detection: XCLGameDetection): string => {
 
 const resolveGame = (doc: XCLDocument, option: GameOption): XCLGame => option === 'auto' ? detectXCLGame(doc).game ?? 'yw3' : option;
 
-type OutputCommand = 'decompress' | 'export' | 'import' | 'convert' | 'rebuild' | 'compress';
+type OutputCommand = 'decompress' | 'export' | 'import' | 'convert' | 'rebuild' | 'compress' | 'render';
 const outputBase = (input: string): string => {
   for (const suffix of ['.raw.xcl', '.raw.json', '.xcl', '.json']) {
     if (input.toLowerCase().endsWith(suffix)) return input.slice(0, -suffix.length);
@@ -308,7 +320,23 @@ const defaultOutput = (command: OutputCommand, input: string, options: Options, 
       return `${base}.rebuilt${container}`;
     case 'compress':
       return `${base}.packed.xcl`;
+    case 'render':
+      return `${base}.glb`;
   }
+};
+
+const parseColorBy = (value: string): XCLColorMode => {
+  const normalized = value.toLowerCase();
+  const mode = xclColorModes.find(candidate => candidate === normalized);
+  if (mode === undefined) throw new UsageError(`unknown color mode "${value}"; use ${xclColorModes.join(', ')}`);
+  return mode;
+};
+
+const parseCell = (value: string | undefined): XCLRenderCell | undefined => {
+  if (value === undefined) return undefined;
+  const match = /^(\d+),(\d+)$/.exec(value);
+  if (!match) throw new UsageError(`invalid cell "${value}"; use --cell <x,z> with the tile column and row, e.g. 12,7`);
+  return { x: Number(match[1]), z: Number(match[2]) };
 };
 
 const printInfo = (file: string, loaded: LoadedXCL, info: XCLInfo, options: Options): void => {
@@ -577,6 +605,27 @@ const rebuildCommand = async (files: string[], options: Options): Promise<ExitCo
   return writeOutput(output, encodeOutput(raw, options), options);
 };
 
+const renderCommand = async (files: string[], options: Options): Promise<ExitCode> => {
+  if (files.length !== 1) throw new UsageError('render requires exactly one input file');
+
+  const colorBy = parseColorBy(options.colorBy);
+  const cell = parseCell(options.cell);
+
+  const loaded = await loadXCL(files[0], options);
+  reportWarnings(files[0], loaded.warnings, options);
+  if (cell && (cell.x >= loaded.doc.cellCols || cell.z >= loaded.doc.cellRows)) throw new UsageError(`cell ${cell.x},${cell.z} is outside the ${loaded.doc.cellCols}x${loaded.doc.cellRows} grid`);
+
+  const glb = renderXCL(loaded.doc, {
+    colorBy,
+    segments: options.segments,
+    grid: options.grid,
+    doubleSided: options.doubleSided,
+    ...(cell ? { cell } : {}),
+  });
+  const output = options.output ?? defaultOutput('render', files[0], options);
+  return writeOutput(output, glb, options);
+};
+
 const main = async (): Promise<ExitCode> => {
   let parsed;
   try {
@@ -597,6 +646,11 @@ const main = async (): Promise<ExitCode> => {
         'compact-zones': { type: 'boolean' },
         'no-accel': { type: 'boolean' },
         'allow-ywb-v2': { type: 'boolean' },
+        segments: { type: 'boolean' },
+        grid: { type: 'boolean' },
+        'double-sided': { type: 'boolean' },
+        'color-by': { type: 'string' },
+        cell: { type: 'string' },
         output: { type: 'string', short: 'o' },
         method: { type: 'string' },
         to: { type: 'string' },
@@ -635,6 +689,11 @@ const main = async (): Promise<ExitCode> => {
     compactZones: Boolean(parsed.values['compact-zones']),
     noAccel: Boolean(parsed.values['no-accel']),
     allowYwbV2: Boolean(parsed.values['allow-ywb-v2']),
+    colorBy: String(parsed.values['color-by'] ?? 'zone'),
+    segments: Boolean(parsed.values.segments),
+    grid: Boolean(parsed.values.grid),
+    doubleSided: Boolean(parsed.values['double-sided']),
+    cell: parsed.values.cell,
     game,
     output: parsed.values.output,
     method: String(parsed.values.method ?? 'auto'),
@@ -676,6 +735,8 @@ const main = async (): Promise<ExitCode> => {
       return rebuildCommand(args, options);
     case 'compress':
       return compressCommand(args, options);
+    case 'render':
+      return renderCommand(args, options);
     default:
       console.error(`unknown command: ${command}`);
       console.error(usage);

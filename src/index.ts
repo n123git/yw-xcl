@@ -33,6 +33,9 @@ export type {
   XCLValidateOptions,
 } from './acceleration.ts';
 
+export { renderXCL, xclColorModes } from './render.ts';
+export type { XCLColorMode, XCLRenderCell, XCLRenderOptions } from './render.ts';
+
 export { segmentAreaCodes, segmentLabel, segmentName, segmentNames } from './segment-names.ts';
 
 export {
