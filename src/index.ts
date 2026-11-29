@@ -22,6 +22,7 @@ export {
   validateAccelerationXCL,
   xclGameNames,
   xclGames,
+  xclRunGroupNames,
 } from './acceleration.ts';
 export type {
   XCLAccelerationValidateOptions,

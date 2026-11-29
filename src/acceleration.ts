@@ -24,6 +24,12 @@ export const xclGameNames: Record<XCLGame, 'YW3' | 'YWB'> = {
 };
 
 export type XCLRunGroup = 0 | 1 | 2 | 3;
+export const xclRunGroupNames: Record<XCLRunGroup, 'floorRun1' | 'floorRun2' | 'wallRun1' | 'wallRun2'> = {
+  0: 'floorRun1',
+  1: 'floorRun2',
+  2: 'wallRun1',
+  3: 'wallRun2',
+};
 
 export interface XCLRebuildOptions {
   game?: XCLGame; // by default try to detect else yw3
@@ -100,9 +106,9 @@ function touchesTile(x0: number, z0: number, x1: number, z1: number, x2: number,
   return !(separated(x0, z0, x1, z1) || separated(x1, z1, x2, z2) || separated(x2, z2, x0, z0));
 }
 
-type DerivedAttrGroups = { groups: Map<number, XCLRunGroup> } | { problem: string };
+export type DerivedAttrGroups = { groups: Map<number, XCLRunGroup> } | { problem: string };
 
-const deriveAttrGroups = (doc: XCLDocument): DerivedAttrGroups => {
+export const deriveAttrGroups = (doc: XCLDocument): DerivedAttrGroups => {
   const groups = new Map<number, XCLRunGroup>();
   const problem = (message: string): DerivedAttrGroups => ({ problem: message });
 
