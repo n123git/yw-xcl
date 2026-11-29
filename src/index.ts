@@ -33,6 +33,8 @@ export type {
   XCLValidateOptions,
 } from './acceleration.ts';
 
+export { segmentAreaCodes, segmentLabel, segmentName, segmentNames } from './segment-names.ts';
+
 export {
   surfaceTagHash,
   surfaceTagHashes,
