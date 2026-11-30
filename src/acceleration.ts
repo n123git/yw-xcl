@@ -147,10 +147,14 @@ interface AccelerationTables {
 }
 
 type BuiltTables = { tables: AccelerationTables } | { problem: string };
-const tileBound = (game: XCLGame, k: number, min: number, size: number, max: number, count: number): number => {
-  if (k >= count) return max;
-  return game === 'ywb' ? f32(min + k * size) : min + k * size;
-};
+export const tileBound = (
+  k: number,
+  min: number,
+  size: number,
+  max: number,
+  count: number,
+  round: (value: number) => number = value => value,
+): number => k >= count ? max : round(min + k * size);
 
 const axisRange = (lo: number, hi: number, min: number, size: number, count: number): [number, number] => {
   if (!(size > 0)) return [0, count - 1];
@@ -169,8 +173,10 @@ const buildTables = (
 ): BuiltTables => {
   const cols = doc.cellCols;
   const rows = doc.cellRows;
+  if (doc.cells.length !== 0 && doc.cells.length !== cols * rows) return { problem: `cell count ${doc.cells.length} does not match the ${cols} x ${rows} grid` };
   const buckets: number[][][] = Array.from({ length: cols * rows }, () => [[], [], [], []]);
   const eps = game === 'yw3' ? 0.01 : 0;
+  const round = game === 'ywb' ? f32 : undefined;
 
   for (let t = 0; t < doc.triangles.length; t++) {
     const triangle = doc.triangles[t];
@@ -188,11 +194,11 @@ const buildTables = (
     const [tz0, tz1] = axisRange(loZ, hiZ, aabb.minZ, cellSize.z, rows);
 
     for (let tz = tz0; tz <= tz1; tz++) {
-      const z0 = tileBound(game, tz, aabb.minZ, cellSize.z, aabb.maxZ, rows);
-      const z1 = tileBound(game, tz + 1, aabb.minZ, cellSize.z, aabb.maxZ, rows);
+      const z0 = tileBound(tz, aabb.minZ, cellSize.z, aabb.maxZ, rows, round);
+      const z1 = tileBound(tz + 1, aabb.minZ, cellSize.z, aabb.maxZ, rows, round);
       for (let tx = tx0; tx <= tx1; tx++) {
-        const x0 = tileBound(game, tx, aabb.minX, cellSize.x, aabb.maxX, cols);
-        const x1 = tileBound(game, tx + 1, aabb.minX, cellSize.x, aabb.maxX, cols);
+        const x0 = tileBound(tx, aabb.minX, cellSize.x, aabb.maxX, cols, round);
+        const x1 = tileBound(tx + 1, aabb.minX, cellSize.x, aabb.maxX, cols, round);
         if (touchesTile(a.x, a.z, b.x, b.z, c.x, c.z, x0 - eps, z0 - eps, x1 + eps, z1 + eps)) buckets[tz * cols + tx][group].push(t);
       }
     }
@@ -398,8 +404,10 @@ const compareTables = (doc: XCLDocument, tables: AccelerationTables, game: XCLGa
 
 export const validateAccelerationXCL = (doc: XCLDocument, options: XCLAccelerationValidateOptions = {}): XCLIssue[] => {
   const issues: XCLIssue[] = [];
+  let omitted = 0;
   const add = (severity: XCLIssueSeverity, message: string): void => {
     if (issues.length < ACCELERATION_ISSUE_LIMIT) issues.push({ severity, message });
+    else omitted++;
   };
   const error = (message: string): void => add(XCLIssueSeverity.Error, message);
   const warning = (message: string): void => add(XCLIssueSeverity.Warning, message);
@@ -550,6 +558,7 @@ export const validateAccelerationXCL = (doc: XCLDocument, options: XCLAccelerati
   }
   if (!rangeProblem && cursor !== doc.triIndices.length) warning(`cell lists end at ${cursor}, but the triangle-index list has ${doc.triIndices.length} entries`);
 
+  if (omitted > 0) issues.push({ severity: XCLIssueSeverity.Warning, message: `${omitted} additional acceleration issues omitted` });
   return issues;
 };
 

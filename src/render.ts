@@ -1,12 +1,12 @@
 import { crc32String } from './algorithms/crc32.js';
-import { deriveAttrGroups, xclRunGroupNames } from './acceleration.ts';
+import { deriveAttrGroups, tileBound, xclRunGroupNames } from './acceleration.ts';
 import type { XCLRunGroup } from './acceleration.ts';
 import { BinaryWriter } from './binary.js';
 import { UnsupportedDataError, ValidityError } from './error.js';
 import { toHexU32 } from './numconv.js';
 import { segmentLabel } from './segment-names.ts';
 import { surfaceTagLabel } from './surface-tags.ts';
-import { xclVersionNames } from './xcl.ts';
+import { align4, xclVersionNames } from './xcl.ts';
 import type { XCLDocument, XCLSurfaceTag } from './xcl.ts';
 
 /*
@@ -90,7 +90,6 @@ const GLB_CHUNK_JSON = 0x4E4F534A;
 const GLB_CHUNK_BIN = 0x004E4942;
 const GLB_HEADER_SIZE = 12;
 const CHUNK_HEADER_SIZE = 8;
-const align4 = (value: number): number => (value + 3) & ~3;
 
 class GLBBuilder {
   #bin = new BinaryWriter();
@@ -227,7 +226,6 @@ const checkGeometry = (doc: XCLDocument): void => {
   });
 };
 
-const tileBound = (k: number, min: number, size: number, max: number, count: number): number => k >= count ? max : min + k * size;
 const cellOutlines = (doc: XCLDocument, cellIndices: number[], y: number): Float32Array => {
   const { aabb, cellSize, cellCols, cellRows } = doc;
   const out = new Float32Array(cellIndices.length * 8 * 3);
@@ -280,12 +278,16 @@ export const renderXCL = (doc: XCLDocument, options: XCLRenderOptions = {}): Uin
   let cellIndex: number | undefined;
   let selected = doc.triangles.map((_, i) => i);
   if (options.cell !== undefined) {
-    cellIndex = options.cell.z * doc.cellCols + options.cell.x;
+    const { x, z } = options.cell;
+    if (!Number.isInteger(x) || !Number.isInteger(z) || x < 0 || z < 0 || x >= doc.cellCols || z >= doc.cellRows)
+      throw new ValidityError(`cell (${x}, ${z}) is outside the ${doc.cellCols}x${doc.cellRows} grid`);
+
+    cellIndex = z * doc.cellCols + x;
     const cell = doc.cells[cellIndex];
-    if (cell === undefined || cell.listCount === 0) throw new ValidityError(`cell (${options.cell.x}, ${options.cell.z}) lists no triangles`);
+    if (cell === undefined || cell.listCount === 0) throw new ValidityError(`cell (${x}, ${z}) lists no triangles`);
     selected = doc.triIndices.slice(cell.listStart, cell.listStart + cell.listCount);
     const bad = selected.find(triangle => triangle >= doc.triangles.length);
-    if (bad !== undefined) throw new ValidityError(`cell (${options.cell.x}, ${options.cell.z}) lists triangle ${bad}, but there are ${doc.triangles.length}`);
+    if (bad !== undefined) throw new ValidityError(`cell (${x}, ${z}) lists triangle ${bad}, but there are ${doc.triangles.length}`);
   }
 
   const positions = new Float32Array(doc.vertices.length * 3);

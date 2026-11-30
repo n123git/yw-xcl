@@ -1,7 +1,7 @@
 import { BinaryReader, BinaryWriter } from './binary.js';
 import { FormatMismatch, UnexpectedEOFError, UnsupportedDataError, ValidityError } from './error.js';
 import { toHexU32 } from './numconv.js';
-import { computeXCLCellSize, detectXCLGame, rebuildAccelerationXCL, validateAccelerationXCL } from './acceleration.ts';
+import { computeXCLCellSize, detectXCLGame, rebuildAccelerationXCL, resolveXCLGame, validateAccelerationXCL } from './acceleration.ts';
 import type { XCLGame, XCLValidateOptions } from './acceleration.ts';
 import {
   surfaceTagHash,
@@ -40,6 +40,7 @@ export const xclChunkTypeNames: Record<XCLChunkType, string> = {
 export const V1_HEADER_SIZE = 0x60;
 export const V2_HEADER_SIZE = 0x18;
 export const V2_CHUNK_ENTRY_SIZE = 0x0C;
+export const V2_CHUNK_SIZES = [0x0C, 0x14, 0x08, 0x34, 0x10] as const;
 export const XCL_EMPTY_SIZE = 0x60;
 
 export const XCL_JSON_VERSION = 1;
@@ -119,6 +120,7 @@ export interface XCLDocument {
   empty: boolean;
   cellCols: number;
   cellRows: number;
+  chunks?: XCLChunk[]; // the chunk table as stored in the file, when read; informational only
   aabb: XCLAABB;
   cellSize: XCLCellSize;
   vertices: XCLVertex[];
@@ -174,7 +176,7 @@ export interface XCLConvertOptions {
   allowUnsupportedGameVersion?: boolean;
 }
 
-const align4 = (value: number): number => (value + 3) & ~3;
+export const align4 = (value: number): number => (value + 3) & ~3;
 const ensureRange = (offset: number, length: number, limit: number, what: string): void => {
   if (!Number.isSafeInteger(offset) || !Number.isSafeInteger(length) || offset < 0 || length < 0 || offset + length > limit) throw new FormatMismatch(`${what} is out of bounds (${offset} + ${length} > ${limit})`)
 }
@@ -475,7 +477,6 @@ const readV2 = (data: Uint8Array, reader: BinaryReader, warnings: XCLIssue[]): X
   if (header.reserved !== 0) pushWarning(warnings, `V2 reserved field is ${header.reserved}, expected 0`);
   if (header.dataCount !== 1) pushWarning(warnings, `V2 data count is ${header.dataCount}, expected 1`);
   if (header.dataSize !== data.length - V2_HEADER_SIZE)  pushWarning(warnings, `V2 data size is ${header.dataSize}, expected ${data.length - V2_HEADER_SIZE}`);
-  
   if (header.chunkTableOffset !== V2_HEADER_SIZE) pushWarning(warnings, `V2 chunk table starts at ${header.chunkTableOffset}, expected ${V2_HEADER_SIZE}`);
   const expectedChunkDataOffset = header.chunkTableOffset + header.chunkCount * V2_CHUNK_ENTRY_SIZE;
   if (header.chunkDataOffset !== expectedChunkDataOffset) pushWarning(warnings, `V2 chunk data starts at ${header.chunkDataOffset}, expected ${expectedChunkDataOffset}`);
@@ -583,6 +584,7 @@ const readV2 = (data: Uint8Array, reader: BinaryReader, warnings: XCLIssue[]): X
   return {
     version: XCLVersion.V2,
     empty: false,
+    chunks,
     cellCols,
     cellRows,
     aabb: {
@@ -665,7 +667,7 @@ const computeLayout = (doc: XCLDocument): XCLLayout => {
   let dataOffset: number;
   if (doc.version === XCLVersion.V2) {
     const chunkCount = segmentData ? 5 : 4;
-    const chunkDataSize = 0x0C + 0x14 + 0x08 + 0x34 + (segmentData ? 0x10 : 0);
+    const chunkDataSize = V2_CHUNK_SIZES.slice(0, chunkCount).reduce((total, size) => total + size, 0);
     dataOffset = V2_HEADER_SIZE + chunkCount * V2_CHUNK_ENTRY_SIZE + chunkDataSize;
   } else dataOffset = V1_HEADER_SIZE;
 
@@ -681,7 +683,7 @@ const computeLayout = (doc: XCLDocument): XCLLayout => {
   const triIndices = cells + cellCount * 0x08;
   const triIndicesSize = align4((triIndexCount + 2 * cellCount) * 0x02);
   const segments = segmentData ? triIndices + triIndicesSize : null;
-  const fileSize = dataOffset + (segments ?? triIndices + triIndicesSize) + (segmentData ? segmentSize : 0);
+  const fileSize = dataOffset + triIndices + triIndicesSize + (segmentData ? segmentSize : 0);
 
   return {
     dataOffset,
@@ -753,14 +755,13 @@ const writeV2HeaderAndChunks = (writer: BinaryWriter, doc: XCLDocument, layout: 
   writer.u16(chunkDataOffset);
   writer.u32(layout.dataOffset);
 
-  const sizes = [0x0C, 0x14, 0x08, 0x34, 0x10];
   let chunkOffset = 0x00;
   for (let i = 0; i < chunkCount; i++) {
     writer.u16(i + 1);
     writer.u32(chunkOffset);
     writer.u16(0);
-    writer.u32(sizes[i]);
-    chunkOffset += sizes[i];
+    writer.u32(V2_CHUNK_SIZES[i]);
+    chunkOffset += V2_CHUNK_SIZES[i];
   }
 
   writer.u32(0);
@@ -797,7 +798,7 @@ const writeV2HeaderAndChunks = (writer: BinaryWriter, doc: XCLDocument, layout: 
     let attrRefCount = 0;
     for (const segment of doc.segmentData.segments) attrRefCount += segment.collAttrIndices.length;
     const countsOffset = doc.segmentData.segments.length * 0x04 + attrRefCount * 0x02 + doc.segmentData.pad.length;
-    writer.u32(layout.segments ?? 0);
+    writer.u32(layout.segments!);
     writer.u16(doc.segmentData.segments.length);
     writer.u16(attrRefCount);
     writer.u16(0);
@@ -909,21 +910,10 @@ const emptyInfo = (): XCLInfo => ({
 export const xclInfo = (doc: XCLDocument): XCLInfo => {
   if (doc.empty) return emptyInfo();
 
-  const chunks: XCLChunk[] = [];
-  if (doc.version === XCLVersion.V2) {
-    const count = doc.segmentData ? 5 : 4;
-    const sizes = [0x0C, 0x14, 0x08, 0x34, 0x10];
-    let offset = V2_HEADER_SIZE + count * V2_CHUNK_ENTRY_SIZE;
-    for (let i = 0; i < count; i++) {
-      chunks.push({ type: (i + 1) as XCLChunkType, offset, size: sizes[i] });
-      offset += sizes[i];
-    }
-  }
-
   return {
     version: doc.version,
     empty: false,
-    chunks,
+    chunks: doc.chunks ?? [],
     vertexCount: doc.vertices.length,
     triangleCount: doc.triangles.length,
     surfaceTagCount: doc.surfaceTags.length,
@@ -1062,64 +1052,66 @@ export const validateXCL = (doc: XCLDocument, options: XCLValidateOptions = {}):
   }
   if (row !== remapRowCount) error(`zones cover ${row} remap rows, but the remap array has ${remapRowCount}`);
 
-  let maxCellEnd = 0;
-  let listed = 0;
-  let nonSentinelCells = 0;
-  const triGroup = new Map<number, number>();
-  const groupConflicts = new Set<number>();
-  const ranges: Array<{ start: number; end: number }> = [];
+  if (!options.acceleration) {
+    let maxCellEnd = 0;
+    let listed = 0;
+    let nonSentinelCells = 0;
+    const triGroup = new Map<number, number>();
+    const groupConflicts = new Set<number>();
+    const ranges: Array<{ start: number; end: number }> = [];
 
-  for (let i = 0; i < cellCount; i++) {
-    const cell = doc.cells[i];
-    if (cell.listCount === 0) {
-      if (cell.runSlotIndex !== 0xFFFF) error(`sentinel cell ${i} has run slot ${cell.runSlotIndex}, expected 0xFFFF`);
-      continue;
-    }
-    nonSentinelCells++;
-
-    const slotOk = cell.runSlotIndex < runSlotCount;
-    if (!slotOk) error(`cell ${i} references run slot ${cell.runSlotIndex}, but there are ${runSlotCount}`);
-    const listOk = cell.listStart + cell.listCount <= triIndexCount;
-    if (!listOk) error(`cell ${i} covers triangle indices ${cell.listStart}..${cell.listStart + cell.listCount - 1}, but the list has ${triIndexCount}`);
-
-    if (slotOk) {
-      const slot = doc.runSlots[cell.runSlotIndex];
-      for (const span of [...slot.floorRuns, ...slot.wallRuns]) {
-        if (span.start === 0xFFFF || span.end === 0xFFFF) continue;
-        if (span.end >= cell.listCount) error(`cell ${i} has a run spanning ${span.start}..${span.end}, but its list holds ${cell.listCount} entries`);
+    for (let i = 0; i < cellCount; i++) {
+      const cell = doc.cells[i];
+      if (cell.listCount === 0) {
+        if (cell.runSlotIndex !== 0xFFFF) error(`sentinel cell ${i} has run slot ${cell.runSlotIndex}, expected 0xFFFF`);
+        continue;
       }
+      nonSentinelCells++;
 
-      if (listOk) {
-        const spans = [slot.floorRuns[0], slot.floorRuns[1], slot.wallRuns[0], slot.wallRuns[1]];
-        for (let gi = 0; gi < 4; gi++) {
-          const span = spans[gi];
+      const slotOk = cell.runSlotIndex < runSlotCount;
+      if (!slotOk) error(`cell ${i} references run slot ${cell.runSlotIndex}, but there are ${runSlotCount}`);
+      const listOk = cell.listStart + cell.listCount <= triIndexCount;
+      if (!listOk) error(`cell ${i} covers triangle indices ${cell.listStart}..${cell.listStart + cell.listCount - 1}, but the list has ${triIndexCount}`);
+
+      if (slotOk) {
+        const slot = doc.runSlots[cell.runSlotIndex];
+        for (const span of [...slot.floorRuns, ...slot.wallRuns]) {
           if (span.start === 0xFFFF || span.end === 0xFFFF) continue;
-          for (let k = span.start; k <= span.end; k++) {
-            const tri = doc.triIndices[cell.listStart + k];
-            const known = triGroup.get(tri);
-            if (known === undefined) triGroup.set(tri, gi);
-            else if (known !== gi) groupConflicts.add(tri);
+          if (span.end >= cell.listCount) error(`cell ${i} has a run spanning ${span.start}..${span.end}, but its list holds ${cell.listCount} entries`);
+        }
+
+        if (listOk) {
+          const spans = [slot.floorRuns[0], slot.floorRuns[1], slot.wallRuns[0], slot.wallRuns[1]];
+          for (let gi = 0; gi < 4; gi++) {
+            const span = spans[gi];
+            if (span.start === 0xFFFF || span.end === 0xFFFF) continue;
+            for (let k = span.start; k <= span.end; k++) {
+              const tri = doc.triIndices[cell.listStart + k];
+              const known = triGroup.get(tri);
+              if (known === undefined) triGroup.set(tri, gi);
+              else if (known !== gi) groupConflicts.add(tri);
+            }
           }
         }
       }
+
+      maxCellEnd = Math.max(maxCellEnd, cell.listStart + cell.listCount);
+      listed += cell.listCount;
+      ranges.push({ start: cell.listStart, end: cell.listStart + cell.listCount });
     }
 
-    maxCellEnd = Math.max(maxCellEnd, cell.listStart + cell.listCount);
-    listed += cell.listCount;
-    ranges.push({ start: cell.listStart, end: cell.listStart + cell.listCount });
+    if (maxCellEnd !== triIndexCount) warning(`cell lists end at ${maxCellEnd}, but triIndexCount is ${triIndexCount}`);
+    if (listed !== triIndexCount) warning(`cell list counts sum to ${listed}, but triIndexCount is ${triIndexCount}`);
+    if (runSlotCount !== nonSentinelCells) warning(`run slot count is ${runSlotCount}, but ${nonSentinelCells} cells are non-sentinel`);
+    if (groupConflicts.size > 0) warning(`${groupConflicts.size} triangles appear in more than one run group`);
+
+    ranges.sort((a, b) => a.start - b.start);
+    for (let i = 1; i < ranges.length; i++)
+      if (ranges[i].start < ranges[i - 1].end) {
+        error(`cell triangle-index ranges overlap at index ${ranges[i].start}`);
+        break;
+      };
   }
-
-  if (maxCellEnd !== triIndexCount) warning(`cell lists end at ${maxCellEnd}, but triIndexCount is ${triIndexCount}`);
-  if (listed !== triIndexCount) warning(`cell list counts sum to ${listed}, but triIndexCount is ${triIndexCount}`);
-  if (runSlotCount !== nonSentinelCells) warning(`run slot count is ${runSlotCount}, but ${nonSentinelCells} cells are non-sentinel`);
-  if (groupConflicts.size > 0) warning(`${groupConflicts.size} triangles appear in more than one run group`);
-
-  ranges.sort((a, b) => a.start - b.start);
-  for (let i = 1; i < ranges.length; i++)
-    if (ranges[i].start < ranges[i - 1].end) {
-      error(`cell triangle-index ranges overlap at index ${ranges[i].start}`);
-      break;
-    };
 
   for (let i = 0; i < runSlotCount; i++) {
     const slot = doc.runSlots[i];
@@ -1158,10 +1150,10 @@ export const validateXCL = (doc: XCLDocument, options: XCLValidateOptions = {}):
 export const convertXCL = (doc: XCLDocument, version: XCLVersion, options: XCLConvertOptions = {}): XCLDocument => {
   if (doc.empty) return doc;
 
-  if (version === XCLVersion.V1 && doc.segmentData && !options.dropSegments) throw new UnsupportedDataError('V2 file has segment data; pass --drop-segments to discard it');
+  if (version === XCLVersion.V1 && doc.segmentData && !options.dropSegments) throw new UnsupportedDataError('V2 file has segment data; drop it to convert to V1');
   if (doc.version === version && options.game === undefined) return doc;
 
-  const game = options.game ?? (version === XCLVersion.V2 ? 'yw3' : detectXCLGame(doc).game ?? 'yw3');
+  const game = options.game ?? (version === XCLVersion.V2 ? 'yw3' : resolveXCLGame(doc));
   if (version === XCLVersion.V2 && game === 'ywb' && !options.allowUnsupportedGameVersion) throw new UnsupportedDataError('YWB has no V2 XCL files; pass allowUnsupportedGameVersion to write one anyway');
 
   if (doc.version === version) {
@@ -1170,9 +1162,10 @@ export const convertXCL = (doc: XCLDocument, version: XCLVersion, options: XCLCo
   }
 
   const converted: XCLDocument = { ...doc, version, ...(version === XCLVersion.V1 ? { segmentData: undefined } : {}) };
+  delete converted.chunks;
   if (converted.triangles.length === 0) return { ...converted, cellSize: computeXCLCellSize(version, converted.aabb, converted.cellCols, converted.cellRows) };
 
-  return rebuildAccelerationXCL(converted, { game, attrGroup: options.attrGroup });
+  return rebuildAccelerationXCL(converted, { game, attrGroup: options.attrGroup, aabb: false });
 };
 
 export type XCLJSONFloat = number | '-0';
@@ -1488,8 +1481,8 @@ export const fromXCLJSON = (value: unknown): XCLDocument => {
     });
     doc.segmentData = {
       segments,
-      pad: hexToBytes(segmentsObject.pad ?? '', 'segments.pad'),
-      tailPad: hexToBytes(segmentsObject.tailPad ?? '', 'segments.tailPad'),
+      pad: hexToBytes(segmentsObject.pad, 'segments.pad'),
+      tailPad: hexToBytes(segmentsObject.tailPad, 'segments.tailPad'),
     };
   }
 
