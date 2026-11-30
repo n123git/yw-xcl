@@ -441,6 +441,7 @@ const readV1 = (data: Uint8Array, reader: BinaryReader, warnings: XCLIssue[]): X
   if (header.zero !== 0) pushWarning(warnings, `V1 reserved u16 at 0x02 is ${header.zero}, expected 0`);
   if (header.reserved !== 0) pushWarning(warnings, `V1 reserved u32 at 0x08 is ${header.reserved}, expected 0`);
   if (header.dataSize !== data.length - V1_HEADER_SIZE) pushWarning(warnings, `V1 data size is ${header.dataSize}, expected ${data.length - V1_HEADER_SIZE}`);
+  if (header.cellCount !== header.cellCols * header.cellRows) pushWarning(warnings, `V1 cell count is ${header.cellCount}, but the grid is ${header.cellCols} x ${header.cellRows}`);
 
   return {
     version: XCLVersion.V1,
@@ -556,6 +557,8 @@ const readV2 = (data: Uint8Array, reader: BinaryReader, warnings: XCLIssue[]): X
   const triIndexCount = reader.at.u16(at4 + 0x14);
   const cellCols = reader.at.u16(at4 + 0x16);
   const cellRows = reader.at.u32(at4 + 0x18);
+
+  if (cellCount !== cellCols * cellRows) pushWarning(warnings, `V2 cell count is ${cellCount}, but the grid is ${cellCols} x ${cellRows}`);
 
   if (collAttrDescEnd !== collAttrDescOffset + collAttrDescCount * 0x0C) pushWarning(warnings, `TypeID 4 collision attribute end is ${collAttrDescEnd}, expected ${collAttrDescOffset + collAttrDescCount * 0x0C}`);
   if (cellGridOffset !== collAttrDescEnd + runSlotCount * 0x10) pushWarning(warnings, `TypeID 4 cell grid offset is ${cellGridOffset}, expected ${collAttrDescEnd + runSlotCount * 0x10}`);

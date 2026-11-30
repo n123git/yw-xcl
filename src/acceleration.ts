@@ -17,6 +17,7 @@ import type {
 } from './xcl.ts';
 
 export type XCLGame = 'yw3' | 'ywb';
+export type XCLGameOption = XCLGame | 'auto';
 export const xclGames: readonly XCLGame[] = ['yw3', 'ywb'];
 export const xclGameNames: Record<XCLGame, 'YW3' | 'YWB'> = {
   yw3: 'YW3',
@@ -280,12 +281,25 @@ export const detectXCLGame = (doc: XCLDocument): XCLGameDetection => {
   return detectGameWithGroups(doc, derived.groups);
 };
 
+export const resolveXCLGame = (
+  doc: XCLDocument,
+  option: XCLGameOption = 'auto',
+  onFallback?: (detection: XCLGameDetection) => void,
+): XCLGame => {
+  if (option !== 'auto') return option;
+
+  const detection = detectXCLGame(doc);
+  if (detection.game === null) onFallback?.(detection);
+  return detection.game ?? 'yw3';
+};
+
 export const rebuildAccelerationXCL = (doc: XCLDocument, options: XCLRebuildOptions = {}): XCLDocument => {
   if (doc.empty) return doc;
 
   const cols = doc.cellCols;
   const rows = doc.cellRows;
   if (cols === 0 || rows === 0) throw new ValidityError(`cell grid is ${cols} x ${rows}; both dimensions must be non-zero`);
+  if (doc.cells.length !== 0 && doc.cells.length !== cols * rows) throw new ValidityError(`cell count is ${doc.cells.length}, but the grid is ${cols} x ${rows}`);
   if (doc.triangles.length === 0) throw new ValidityError('cannot rebuild acceleration data for a document with no triangles');
 
   const vertexCount = doc.vertices.length;
@@ -398,7 +412,8 @@ export const validateAccelerationXCL = (doc: XCLDocument, options: XCLAccelerati
     error(`cell grid is ${cols} x ${rows}; both dimensions must be non-zero`);
     return issues;
   }
-  if (doc.cells.length !== cols * rows) error(`cell count is ${doc.cells.length}, but the grid is ${cols} x ${rows}`);
+  const gridOk = doc.cells.length === cols * rows;
+  if (!gridOk) error(`cell count is ${doc.cells.length}, but the grid is ${cols} x ${rows}`);
 
   for (let i = 0; i < doc.vertices.length; i++) {
     const vertex = doc.vertices[i];
@@ -429,7 +444,7 @@ export const validateAccelerationXCL = (doc: XCLDocument, options: XCLAccelerati
     game = null;
   }
 
-  if (game !== null && 'groups' in derived) {
+  if (game !== null && 'groups' in derived && gridOk) {
     const built = buildTables(doc, game, doc.aabb, doc.cellSize, attr => derived.groups.get(attr));
     if ('problem' in built) error(`cannot check the ${xclGameNames[game]} writer: ${built.problem}`);
     else compareTables(doc, built.tables, game, error);
