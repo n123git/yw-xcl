@@ -29,7 +29,7 @@ import {
   type XCLIssue,
 } from './xcl.ts';
 
-const TOOL_VERSION: "1.1.0" = "1.1.0"; // hardcoded because i dont want to bother with inlining in the .exe build and i may never need to update this tool (maybe 1-3 patches)
+const TOOL_VERSION: "1.1.1" = "1.1.1"; // hardcoded because i dont want to bother with inlining in the .exe build and i may never need to update this tool (maybe 1-3 patches)
 
 /*
  * yup im using TS for once

@@ -1,6 +1,6 @@
 {
   "name": "yw-xcl",
-  "version": "1.1.0",
+  "version": "1.1.1",
   "description": "Validate, convert, import, and export Yo-kai Watch XCL collision files",
   "type": "module",
   "bin": {
