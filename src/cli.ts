@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import { readFile, writeFile } from 'node:fs/promises';
 import { parseArgs } from 'node:util';
-import { compactZonesXCL, detectXCLGame, rebuildAccelerationXCL, xclGameNames, type XCLGame, type XCLGameDetection } from './acceleration.ts';
+import { compactZonesXCL, detectXCLGame, rebuildAccelerationXCL, resolveXCLGame, xclGameNames, type XCLGame, type XCLGameDetection, type XCLGameOption } from './acceleration.ts';
 import {
   CompressionMethod,
   compressL5CC,
@@ -9,7 +9,7 @@ import {
   decompressL5CC,
   type L5CCFile,
 } from './algorithms/compression/l5cc.ts';
-import { UnsupportedDataError, ValidityError } from './error.js';
+import { CustomError, UnsupportedDataError, ValidityError } from './error.js';
 import { renderXCL, xclColorModes, type XCLColorMode, type XCLRenderCell } from './render.ts';
 import { surfaceTagLabel, surfaceTagName, type XCLSurfaceTagName } from './surface-tags.ts';
 import {
@@ -43,8 +43,8 @@ enum ExitCode {
   IO = 4,
 }
 
-class UsageError extends Error {}
-type GameOption = XCLGame | 'auto';
+class UsageError extends CustomError {}
+type GameOption = XCLGameOption;
 interface Options {
   json: boolean;
   stats: boolean;
@@ -109,6 +109,7 @@ interface InfoResult {
     segments: number;
   };
   error?: string;
+  warnings?: XCLIssue[];
 }
 
 interface ValidateResult {
@@ -167,7 +168,7 @@ Examples:
   yw-xcl validate samples/yw3/t101g00.xcl --no-accel # validate an XCL file but skip acceleration validation 
   yw-xcl validate samples/yw3/t101g00.xcl --strict # treat validation warnings as errors 
   yw-xcl validate samples/yw3/t101g00.xcl -vj # validate and output verbose JSON 
-  yw-xcl rebuild samples/ywb/t106g00.xcl --force # rebuild and overwrite the original file
+  yw-xcl rebuild samples/ywb/t106g00.xcl --force # rebuild and overwrite the existing output file (t106g00.rebuilt.xcl)
   yw-xcl rebuild samples/ywb/t106g00.xcl --compact-zones # remove unused zones, remap rows and surface tags
   yw-xcl render samples/yw3/t101g00.xcl --color-by rungroup --grid --double-sided # floor/wall coloring with the grid overlay 
   yw-xcl render samples/yw3/t101g00.xcl --cell 12,7 # only the triangles in one grid cell 
@@ -270,12 +271,12 @@ const parseMethod = (name: string): CompressionMethod | undefined => {
 
 const encodeOutput = (raw: Uint8Array, options: Options): Uint8Array => options.raw ? raw : compressL5CC(raw, parseMethod(options.method));
 
-const parseVersion = (value: string | undefined): XCLVersion | null => {
-  if (!value) return null;
+const parseVersion = (value: string | undefined): XCLVersion | undefined => {
+  if (value === undefined) return undefined;
   const normalized = value.toLowerCase().replace(/^v/, '');
   if (normalized === '1') return XCLVersion.V1;
   if (normalized === '2') return XCLVersion.V2;
-  return null;
+  throw new UsageError(`unknown version "${value}"; use v1 or v2`);
 };
 
 const parseGame = (value: string | undefined): GameOption | null => {
@@ -293,7 +294,12 @@ const describeGame = (detection: XCLGameDetection): string => {
   return 'unknown';
 };
 
-const resolveGame = (doc: XCLDocument, option: GameOption): XCLGame => option === 'auto' ? detectXCLGame(doc).game ?? 'yw3' : option;
+const resolveGame = (doc: XCLDocument, option: GameOption, options: Options): XCLGame =>
+  resolveXCLGame(doc, option, detection => {
+    if (options.quiet) return;
+    const reason = detection.problem ?? (detection.matches.length === 0 ? 'acceleration data matches neither writer' : `${detection.matches.length} writers match`);
+    console.error(`cannot determine the XCL writer (${reason}); using YW3`);
+  });
 
 type OutputCommand = 'decompress' | 'export' | 'import' | 'convert' | 'rebuild' | 'compress' | 'render';
 const outputBase = (input: string): string => {
@@ -424,6 +430,7 @@ const toInfoResult = (file: string, loaded: LoadedXCL, info: XCLInfo, options: O
       triIndices: info.triIndexCount,
       segments: info.segmentCount,
     },
+    ...(loaded.warnings.length > 0 ? { warnings: loaded.warnings } : {}),
   };
 };
 
@@ -445,7 +452,7 @@ const infoCommand = async (files: string[], options: Options): Promise<ExitCode>
       }
       reportWarnings(file, loaded.warnings, options);
     } catch (error) {
-      exitCode = errorExitCode(error);
+      if (exitCode === ExitCode.Ok) exitCode = errorExitCode(error);
       results.push({ file, ok: false, error: describeError(error) });
 
       if (!options.json) {
@@ -547,7 +554,7 @@ const convertCommand = async (files: string[], options: Options): Promise<ExitCo
   if (files.length !== 1) throw new UsageError('convert requires exactly one input file');
 
   let target = parseVersion(options.to);
-  if (!target) {
+  if (target === undefined) {
     if (options.game === 'ywb') target = XCLVersion.V1;
     else throw new UsageError('convert requires --to v1 or --to v2 (or -g ywb to target V1)');
   }
@@ -558,7 +565,7 @@ const convertCommand = async (files: string[], options: Options): Promise<ExitCo
   let game: XCLGame;
   if (options.game !== 'auto') game = options.game;
   else if (target === XCLVersion.V2) game = 'yw3';
-  else game = detectXCLGame(loaded.doc).game ?? 'yw3';
+  else game = resolveGame(loaded.doc, 'auto', options);
 
   if (target === XCLVersion.V2 && game === 'ywb' && !options.allowYwbV2) {
     throw new UnsupportedDataError('YWB has no V2 XCL files; pass --allow-ywb-v2 to write one anyway');
@@ -578,13 +585,10 @@ const compressCommand = async (files: string[], options: Options): Promise<ExitC
   if (files.length !== 1) throw new UsageError('compress requires exactly one input file');
   if (options.raw) throw new UsageError('compress writes an L5CC container; --raw is not applicable');
 
-  const loaded = await loadXCL(files[0], options);
-  reportWarnings(files[0], loaded.warnings, options);
-
-  const raw = writeXCL(loaded.doc);
-  const data = compressL5CC(raw, parseMethod(options.method));
+  const data = await readFile(files[0]);
+  const packed = compressL5CC(data, parseMethod(options.method));
   const output = options.output ?? defaultOutput('compress', files[0], options);
-  return writeOutput(output, data, options);
+  return writeOutput(output, packed, options);
 };
 
 const rebuildCommand = async (files: string[], options: Options): Promise<ExitCode> => {
@@ -594,7 +598,7 @@ const rebuildCommand = async (files: string[], options: Options): Promise<ExitCo
   reportWarnings(files[0], loaded.warnings, options);
 
   let doc = rebuildAccelerationXCL(loaded.doc, {
-    game: resolveGame(loaded.doc, options.game),
+    game: resolveGame(loaded.doc, options.game, options),
     aabb: !options.keepAabb,
     cellSize: !options.keepCellSize,
   });
