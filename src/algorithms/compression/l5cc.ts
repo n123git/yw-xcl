@@ -1,7 +1,7 @@
 import { deflateSync, inflateSync } from 'node:zlib';
 import { BinaryReader } from '../../binary.js';
 import { FormatMismatch, UnsupportedDataError } from '../../error.js';
-import { compressHuffman4, compressHuffman8, decompressHuffman4, decompressHuffman8 } from './huffman.ts';
+import { compressHuffman4, compressHuffman8, decompressHuffman4, decompressHuffman8, HuffmanLayoutError } from './huffman.ts';
 import { compressLZ10, decompressLZ10 } from './lz10.ts';
 import { compressRLE, decompressRLE } from './rle.ts';
 
@@ -71,8 +71,14 @@ export const decompressL5CC = (buf: Uint8Array): L5CCFile => {
     case CompressionMethod.RLE:
       data = decompressRLE(src, header.size);
       break;
-    case CompressionMethod.ZLib:
-      data = inflateSync(src); // TODO: warn on ZLib in validation and such
+    case CompressionMethod.ZLib: // TODO: warn on ZLib in validation and such
+      try {
+        data = inflateSync(src, { maxOutputLength: Math.max(header.size, 1) });
+      } catch (error) {
+        if (error instanceof Error && 'code' in error && error.code === 'ERR_BUFFER_TOO_LARGE')
+          throw new FormatMismatch(`decompressed data exceeds the header size ${header.size}`);
+        throw error;
+      }
       break;
     default:
       throw new UnsupportedDataError(`unknown L5CC compression method ${header.method}`);
@@ -107,7 +113,13 @@ const AUTO_CANDIDATES = [CompressionMethod.LZ10, CompressionMethod.Huffman4, Com
 const chooseMethod = (data: Uint8Array): { method: CompressionMethod; payload: Uint8Array } => {
   let best: { method: CompressionMethod; payload: Uint8Array } | undefined;
   for (const method of AUTO_CANDIDATES) {
-    const payload = encodePayload(data, method);
+    let payload: Uint8Array;
+    try {
+      payload = encodePayload(data, method);
+    } catch (error) {
+      if (error instanceof HuffmanLayoutError) continue;
+      throw error;
+    }
     if (best === undefined || payload.length < best.payload.length) best = { method, payload };
   }
 

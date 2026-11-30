@@ -1,5 +1,7 @@
 import { BinaryReader } from '../../binary.js';
-import { FormatMismatch, UnexpectedEOFError } from '../../error.js';
+import { CustomError, FormatMismatch, UnexpectedEOFError } from '../../error.js';
+
+export class HuffmanLayoutError extends CustomError {}
 
 class MSBBitReader {
   #data: Uint8Array;
@@ -233,7 +235,7 @@ const serializeTree = (order: HuffmanPair[]): HuffmanTreeHeader => {
   const value = (child: HuffmanNode, parentIndex: number): number => {
     if (child.leaf) return child.symbol;
     const offset = indexOf.get(child)! - parentIndex - 1;
-    if (offset > MAX_PAIR_OFFSET) throw new Error(`Huffman tree offset ${offset} does not fit in 6 bits`);
+    if (offset > MAX_PAIR_OFFSET) throw new HuffmanLayoutError(`Huffman tree offset ${offset} does not fit in 6 bits`);
     return flagsOf(child) | offset;
   };
 
