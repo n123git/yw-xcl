@@ -122,10 +122,14 @@ export const deriveAttrGroups = (doc: XCLDocument): DerivedAttrGroups => {
     const spans = [slot.floorRuns[0], slot.floorRuns[1], slot.wallRuns[0], slot.wallRuns[1]];
     for (let gi = 0; gi < 4; gi++) {
       const span = spans[gi];
-      if (span.start === 0xFFFF || span.end === 0xFFFF) continue;
+      if (span.start === 0xFFFF && span.end === 0xFFFF) continue;
+      if (span.start === 0xFFFF || span.end === 0xFFFF) return problem(`cell ${ci} has a half-empty span ${span.start}..${span.end}`);
+      if (span.start > span.end) return problem(`cell ${ci} has a reversed span ${span.start}..${span.end}`);
+      if (span.end >= cell.listCount) return problem(`cell ${ci} has a run spanning ${span.start}..${span.end}, but its list holds ${cell.listCount} entries`);
+
       for (let k = span.start; k <= span.end; k++) {
         const pos = cell.listStart + k;
-        if (pos >= doc.triIndices.length) return problem(`cell ${ci} lists a triangle index past the end of the stored list`);
+        if (pos < 0 || pos >= doc.triIndices.length) return problem(`cell ${ci} lists triangle index ${pos}, but the stored list has ${doc.triIndices.length} entries`);
         const tri = doc.triIndices[pos];
         if (tri >= doc.triangles.length) return problem(`cell ${ci} references triangle ${tri}, but there are ${doc.triangles.length}`);
         const attr = doc.triangles[tri].collAttrIndex;
